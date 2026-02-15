@@ -1,0 +1,2414 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Room Mapper — 3D Scanner</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&family=Space+Grotesk:wght@300;400;500;600;700&display=swap');
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        :root {
+            --bg: #0a0e14;
+            --surface: #111820;
+            --surface2: #1a2230;
+            --surface3: #212d3d;
+            --border: #243040;
+            --accent: #00e5a0;
+            --accent-dim: #00e5a033;
+            --accent-glow: #00e5a066;
+            --accent2: #00b4ff;
+            --accent2-dim: #00b4ff33;
+            --warn: #ff6b35;
+            --warn-dim: #ff6b3533;
+            --danger: #ff4444;
+            --danger-dim: #ff444420;
+            --success: #00e5a0;
+            --text: #c8d6e5;
+            --text-dim: #5a7090;
+            --mono: 'JetBrains Mono', monospace;
+            --sans: 'Space Grotesk', sans-serif;
+            --radius: 8px;
+            --radius-sm: 4px;
+            --transition: 0.2s ease;
+        }
+
+        body {
+            background: var(--bg);
+            color: var(--text);
+            font-family: var(--sans);
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        /* ─── Layout ────────────────────────────── */
+        .app {
+            display: grid;
+            grid-template-columns: 360px 1fr;
+            grid-template-rows: 52px 1fr;
+            height: 100vh;
+            transition: grid-template-columns 0.3s ease;
+        }
+        .app.sidebar-collapsed {
+            grid-template-columns: 0px 1fr;
+        }
+
+        /* ─── Header ───────────────────────────── */
+        .header {
+            grid-column: 1 / -1;
+            background: linear-gradient(135deg, var(--surface) 0%, var(--surface2) 100%);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 16px;
+            border-bottom: 1px solid var(--border);
+            z-index: 100;
+        }
+
+        .header-left {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .sidebar-toggle {
+            width: 32px; height: 32px;
+            background: transparent;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            color: var(--text-dim);
+            cursor: pointer;
+            display: grid;
+            place-items: center;
+            font-size: 16px;
+            transition: all var(--transition);
+        }
+        .sidebar-toggle:hover {
+            background: var(--surface2);
+            color: var(--text);
+            border-color: var(--text-dim);
+        }
+
+        .logo {
+            width: 28px; height: 28px;
+            background: linear-gradient(135deg, var(--accent), #00c890);
+            border-radius: 6px;
+            display: grid;
+            place-items: center;
+            position: relative;
+            box-shadow: 0 0 12px var(--accent-dim);
+        }
+        .logo::after {
+            content: '';
+            width: 12px; height: 12px;
+            border: 2px solid var(--bg);
+            border-radius: 50%;
+        }
+
+        .title {
+            font-size: 15px;
+            font-weight: 600;
+            letter-spacing: 0.5px;
+        }
+        .title span { color: var(--accent); }
+
+        .header-right {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .status-bar {
+            display: flex;
+            gap: 16px;
+            font-family: var(--mono);
+            font-size: 10px;
+            color: var(--text-dim);
+        }
+        .status-item {
+            display: flex; align-items: center; gap: 5px;
+        }
+        .status-dot {
+            width: 6px; height: 6px;
+            border-radius: 50%;
+            background: var(--text-dim);
+            transition: all 0.3s;
+        }
+        .status-dot.active { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+        .status-dot.loading { background: var(--warn); animation: pulse 1s infinite; }
+
+        .header-btn {
+            width: 32px; height: 32px;
+            background: transparent;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            color: var(--text-dim);
+            cursor: pointer;
+            display: grid;
+            place-items: center;
+            font-size: 14px;
+            transition: all var(--transition);
+            position: relative;
+        }
+        .header-btn:hover {
+            background: var(--surface2);
+            color: var(--text);
+            border-color: var(--text-dim);
+        }
+        .header-btn.active {
+            background: var(--accent-dim);
+            border-color: var(--accent);
+            color: var(--accent);
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
+        }
+
+        /* ─── Sidebar ──────────────────────────── */
+        .sidebar {
+            background: var(--surface);
+            overflow-y: auto;
+            overflow-x: hidden;
+            display: flex;
+            flex-direction: column;
+            border-right: 1px solid var(--border);
+            transition: opacity 0.3s ease;
+        }
+        .app.sidebar-collapsed .sidebar {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        /* ─── Workflow Stepper ─────────────────── */
+        .workflow-stepper {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 14px 16px;
+            gap: 0;
+            background: var(--bg);
+            border-bottom: 1px solid var(--border);
+        }
+        .step {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-family: var(--mono);
+            font-size: 10px;
+            color: var(--text-dim);
+            transition: all var(--transition);
+            white-space: nowrap;
+        }
+        .step-num {
+            width: 22px; height: 22px;
+            border-radius: 50%;
+            border: 1.5px solid var(--border);
+            display: grid;
+            place-items: center;
+            font-size: 10px;
+            font-weight: 600;
+            transition: all 0.3s;
+            flex-shrink: 0;
+        }
+        .step.active .step-num {
+            background: var(--accent);
+            border-color: var(--accent);
+            color: var(--bg);
+            box-shadow: 0 0 10px var(--accent-dim);
+        }
+        .step.active {
+            color: var(--text);
+        }
+        .step.completed .step-num {
+            background: var(--accent-dim);
+            border-color: var(--accent);
+            color: var(--accent);
+        }
+        .step.completed {
+            color: var(--accent);
+        }
+        .step-line {
+            width: 24px;
+            height: 1.5px;
+            background: var(--border);
+            margin: 0 6px;
+            transition: background 0.3s;
+            flex-shrink: 0;
+        }
+        .step.completed + .step-line,
+        .step-line.done {
+            background: var(--accent);
+        }
+
+        /* ─── Panels ──────────────────────────── */
+        .panel {
+            background: var(--bg);
+            border-bottom: 1px solid var(--border);
+            transition: border-left-color var(--transition);
+            border-left: 2px solid transparent;
+        }
+        .panel:hover {
+            border-left-color: var(--accent-dim);
+        }
+
+        .panel-header {
+            padding: 12px 16px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            user-select: none;
+            transition: background var(--transition);
+        }
+        .panel-header:hover {
+            background: var(--surface2);
+        }
+
+        .panel-title {
+            font-family: var(--mono);
+            font-size: 10px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            color: var(--accent);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .panel-icon {
+            font-size: 12px;
+            width: 16px;
+            text-align: center;
+        }
+
+        .panel-arrow {
+            font-size: 8px;
+            color: var(--text-dim);
+            transition: transform 0.3s ease;
+            flex-shrink: 0;
+        }
+        .panel.open .panel-arrow {
+            transform: rotate(90deg);
+        }
+
+        .panel-body {
+            max-height: 0;
+            overflow: hidden;
+            transition: max-height 0.35s ease, padding 0.35s ease;
+            padding: 0 16px;
+        }
+        .panel.open .panel-body {
+            max-height: 600px;
+            padding: 0 16px 14px 16px;
+        }
+
+        /* Camera feed */
+        .camera-container {
+            position: relative;
+            border-radius: var(--radius);
+            overflow: hidden;
+            border: 1px solid var(--border);
+            aspect-ratio: 4/3;
+            background: #000;
+        }
+        .camera-container img {
+            width: 100%; height: 100%;
+            object-fit: cover;
+        }
+        .camera-overlay {
+            position: absolute;
+            inset: 0;
+            border: 2px solid transparent;
+            border-radius: var(--radius);
+            pointer-events: none;
+            transition: border-color 0.3s, box-shadow 0.3s;
+        }
+        .camera-overlay.scanning {
+            border-color: var(--accent);
+            box-shadow: inset 0 0 30px var(--accent-dim);
+        }
+
+        /* Corner crosshair */
+        .crosshair {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+        }
+        .crosshair-corner {
+            position: absolute;
+            width: 16px;
+            height: 16px;
+        }
+        .crosshair-corner::before,
+        .crosshair-corner::after {
+            content: '';
+            position: absolute;
+            background: var(--accent);
+            opacity: 0.5;
+        }
+        /* Top-left */
+        .crosshair-corner.tl { top: 12px; left: 12px; }
+        .crosshair-corner.tl::before { top: 0; left: 0; width: 16px; height: 1.5px; }
+        .crosshair-corner.tl::after  { top: 0; left: 0; width: 1.5px; height: 16px; }
+        /* Top-right */
+        .crosshair-corner.tr { top: 12px; right: 12px; }
+        .crosshair-corner.tr::before { top: 0; right: 0; width: 16px; height: 1.5px; }
+        .crosshair-corner.tr::after  { top: 0; right: 0; width: 1.5px; height: 16px; }
+        /* Bottom-left */
+        .crosshair-corner.bl { bottom: 12px; left: 12px; }
+        .crosshair-corner.bl::before { bottom: 0; left: 0; width: 16px; height: 1.5px; }
+        .crosshair-corner.bl::after  { bottom: 0; left: 0; width: 1.5px; height: 16px; }
+        /* Bottom-right */
+        .crosshair-corner.br { bottom: 12px; right: 12px; }
+        .crosshair-corner.br::before { bottom: 0; right: 0; width: 16px; height: 1.5px; }
+        .crosshair-corner.br::after  { bottom: 0; right: 0; width: 1.5px; height: 16px; }
+
+        /* Center dot */
+        .crosshair-center {
+            position: absolute;
+            top: 50%; left: 50%;
+            width: 4px; height: 4px;
+            background: var(--accent);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            opacity: 0.6;
+        }
+
+        /* Scan line animation */
+        .camera-overlay.scanning .scan-line {
+            position: absolute;
+            left: 0; right: 0;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, var(--accent), transparent);
+            animation: scanDown 2s ease-in-out infinite;
+            opacity: 0.6;
+        }
+        @keyframes scanDown {
+            0% { top: 0%; }
+            50% { top: 100%; }
+            100% { top: 0%; }
+        }
+
+        /* Depth preview */
+        .depth-preview {
+            margin-top: 8px;
+            border-radius: var(--radius-sm);
+            overflow: hidden;
+            border: 1px solid var(--border);
+            aspect-ratio: 4/3;
+            background: var(--surface2);
+            display: grid;
+            place-items: center;
+            color: var(--text-dim);
+            font-size: 10px;
+            font-family: var(--mono);
+        }
+        .depth-preview img {
+            width: 100%; height: 100%;
+            object-fit: cover;
+        }
+
+        /* Actions */
+        .actions {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .btn {
+            font-family: var(--mono);
+            font-size: 11px;
+            font-weight: 500;
+            padding: 10px 14px;
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            background: var(--surface2);
+            color: var(--text);
+            cursor: pointer;
+            transition: all var(--transition);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            position: relative;
+            overflow: hidden;
+        }
+        .btn:hover {
+            background: var(--surface3);
+            border-color: var(--text-dim);
+            box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+        }
+        .btn:active { transform: scale(0.98); }
+
+        .btn-primary {
+            background: linear-gradient(135deg, var(--accent), #00c890);
+            color: var(--bg);
+            border-color: var(--accent);
+            font-weight: 600;
+        }
+        .btn-primary:hover {
+            background: linear-gradient(135deg, #00ffb3, #00e5a0);
+            border-color: #00ffb3;
+            box-shadow: 0 2px 12px var(--accent-dim);
+        }
+        .btn-primary:disabled {
+            background: var(--surface2);
+            color: var(--text-dim);
+            border-color: var(--border);
+            cursor: not-allowed;
+            box-shadow: none;
+            opacity: 0.6;
+        }
+
+        .btn-danger {
+            border-color: var(--danger);
+            color: #ff6666;
+        }
+        .btn-danger:hover {
+            background: var(--danger-dim);
+            box-shadow: 0 2px 8px rgba(255,68,68,0.15);
+        }
+
+        .btn-row {
+            display: flex;
+            gap: 8px;
+        }
+        .btn-row .btn { flex: 1; }
+
+        /* Shortcut badge on button */
+        .shortcut-badge {
+            font-size: 9px;
+            padding: 1px 5px;
+            border-radius: 3px;
+            background: rgba(0,0,0,0.2);
+            color: inherit;
+            opacity: 0.7;
+            font-weight: 400;
+        }
+
+        /* Wi-Fi list */
+        .wifi-list {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+            max-height: 160px;
+            overflow-y: auto;
+        }
+        .wifi-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 5px 8px;
+            border-radius: var(--radius-sm);
+            background: var(--surface2);
+            font-family: var(--mono);
+            font-size: 10px;
+            transition: background var(--transition);
+        }
+        .wifi-item:hover {
+            background: var(--surface3);
+        }
+        .wifi-ssid {
+            flex: 1;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            margin-right: 8px;
+        }
+        .wifi-rssi {
+            color: var(--accent);
+            font-weight: 600;
+            min-width: 50px;
+            text-align: right;
+        }
+        .wifi-bar {
+            width: 40px; height: 3px;
+            background: var(--surface);
+            border-radius: 2px;
+            margin-left: 8px;
+            overflow: hidden;
+        }
+        .wifi-bar-fill {
+            height: 100%;
+            background: linear-gradient(90deg, var(--accent), var(--accent2));
+            border-radius: 2px;
+            transition: width 0.3s;
+        }
+
+        /* Captures log */
+        .captures-log {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            max-height: 220px;
+            overflow-y: auto;
+        }
+        .capture-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 7px 8px;
+            border-radius: var(--radius-sm);
+            background: var(--surface2);
+            border: 1px solid var(--border);
+            transition: all var(--transition);
+            cursor: pointer;
+            position: relative;
+        }
+        .capture-item:hover {
+            background: var(--surface3);
+            border-color: var(--accent-dim);
+        }
+        .capture-item.highlighted {
+            border-color: var(--accent);
+            box-shadow: 0 0 8px var(--accent-dim);
+        }
+        .capture-thumb {
+            width: 44px; height: 33px;
+            border-radius: 3px;
+            object-fit: cover;
+            border: 1px solid var(--border);
+            flex-shrink: 0;
+        }
+        .capture-info {
+            flex: 1;
+            font-family: var(--mono);
+            font-size: 10px;
+            line-height: 1.6;
+            min-width: 0;
+        }
+        .capture-info .pts { color: var(--accent); font-weight: 600; }
+        .capture-info .wifi { color: var(--accent2); }
+        .capture-delete {
+            width: 20px; height: 20px;
+            border: none;
+            background: transparent;
+            color: var(--text-dim);
+            font-size: 12px;
+            cursor: pointer;
+            border-radius: 50%;
+            display: grid;
+            place-items: center;
+            transition: all var(--transition);
+            opacity: 0;
+            flex-shrink: 0;
+        }
+        .capture-item:hover .capture-delete {
+            opacity: 1;
+        }
+        .capture-delete:hover {
+            background: var(--danger-dim);
+            color: var(--danger);
+        }
+
+        /* Stats */
+        .stats-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+        }
+        .stat-card {
+            padding: 10px;
+            border-radius: var(--radius);
+            background: var(--surface2);
+            border: 1px solid var(--border);
+            border-top: 2px solid var(--accent-dim);
+            text-align: center;
+            transition: border-top-color var(--transition);
+        }
+        .stat-card:hover {
+            border-top-color: var(--accent);
+        }
+        .stat-value {
+            font-family: var(--mono);
+            font-size: 18px;
+            font-weight: 700;
+            color: var(--accent);
+            line-height: 1.2;
+            transition: opacity 0.15s;
+        }
+        .stat-label {
+            font-size: 9px;
+            font-weight: 500;
+            text-transform: uppercase;
+            letter-spacing: 1.5px;
+            color: var(--text-dim);
+            margin-top: 3px;
+        }
+
+        /* ─── 3D Viewer ────────────────────────── */
+        .viewer {
+            background: var(--bg);
+            position: relative;
+            overflow: hidden;
+        }
+        #three-canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        /* Viewer toolbar (top) */
+        .viewer-toolbar {
+            position: absolute;
+            top: 8px;
+            left: 8px;
+            right: 8px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            pointer-events: none;
+            z-index: 10;
+        }
+        .toolbar-group {
+            display: flex;
+            gap: 4px;
+            pointer-events: auto;
+            background: rgba(10, 14, 20, 0.75);
+            backdrop-filter: blur(10px);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 3px;
+        }
+        .toolbar-btn {
+            width: 30px; height: 30px;
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: var(--radius-sm);
+            color: var(--text-dim);
+            cursor: pointer;
+            display: grid;
+            place-items: center;
+            font-size: 13px;
+            transition: all var(--transition);
+            position: relative;
+        }
+        .toolbar-btn:hover {
+            background: var(--surface2);
+            color: var(--text);
+            border-color: var(--border);
+        }
+        .toolbar-btn.active {
+            background: var(--accent-dim);
+            color: var(--accent);
+            border-color: var(--accent);
+        }
+        .toolbar-btn[title]:hover::after {
+            content: attr(title);
+            position: absolute;
+            top: calc(100% + 6px);
+            left: 50%;
+            transform: translateX(-50%);
+            padding: 4px 8px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            font-family: var(--mono);
+            font-size: 9px;
+            white-space: nowrap;
+            color: var(--text);
+            z-index: 999;
+            pointer-events: none;
+        }
+
+        /* Viewer info (bottom) */
+        .viewer-overlay {
+            position: absolute;
+            bottom: 10px;
+            left: 10px;
+            right: 10px;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        .viewer-info {
+            font-family: var(--mono);
+            font-size: 10px;
+            color: var(--text-dim);
+            background: rgba(10, 14, 20, 0.75);
+            backdrop-filter: blur(10px);
+            padding: 6px 10px;
+            border-radius: var(--radius-sm);
+            border: 1px solid var(--border);
+            pointer-events: auto;
+        }
+
+        /* Empty state */
+        .empty-state {
+            position: absolute;
+            inset: 0;
+            display: grid;
+            place-items: center;
+            text-align: center;
+            font-family: var(--mono);
+            color: var(--text-dim);
+            z-index: 5;
+        }
+        .empty-state-icon {
+            font-size: 40px;
+            margin-bottom: 12px;
+            opacity: 0.3;
+        }
+        .empty-state h2 {
+            font-size: 15px;
+            color: var(--text);
+            margin-bottom: 8px;
+            font-weight: 500;
+        }
+        .empty-state p {
+            font-size: 11px;
+            max-width: 280px;
+            line-height: 1.7;
+        }
+
+        /* ─── Toast Notifications ──────────────── */
+        .toast-container {
+            position: fixed;
+            top: 60px;
+            right: 16px;
+            z-index: 10000;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            pointer-events: none;
+        }
+        .toast {
+            padding: 10px 16px 10px 12px;
+            border-radius: var(--radius);
+            background: var(--surface);
+            border: 1px solid var(--border);
+            font-family: var(--mono);
+            font-size: 11px;
+            color: var(--text);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 240px;
+            max-width: 360px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+            pointer-events: auto;
+            animation: toastIn 0.3s ease forwards;
+            position: relative;
+            overflow: hidden;
+        }
+        .toast.removing {
+            animation: toastOut 0.25s ease forwards;
+        }
+        .toast-icon {
+            font-size: 14px;
+            flex-shrink: 0;
+        }
+        .toast-message {
+            flex: 1;
+            line-height: 1.4;
+        }
+        .toast-close {
+            background: none;
+            border: none;
+            color: var(--text-dim);
+            cursor: pointer;
+            font-size: 14px;
+            padding: 0 2px;
+            flex-shrink: 0;
+        }
+        .toast-close:hover { color: var(--text); }
+        .toast-progress {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            height: 2px;
+            border-radius: 0 0 var(--radius) var(--radius);
+            animation: toastProgress linear forwards;
+        }
+
+        .toast.toast-success {
+            border-left: 3px solid var(--accent);
+        }
+        .toast.toast-success .toast-progress { background: var(--accent); }
+        .toast.toast-error {
+            border-left: 3px solid var(--warn);
+        }
+        .toast.toast-error .toast-progress { background: var(--warn); }
+        .toast.toast-info {
+            border-left: 3px solid var(--accent2);
+        }
+        .toast.toast-info .toast-progress { background: var(--accent2); }
+
+        @keyframes toastIn {
+            from { opacity: 0; transform: translateX(40px); }
+            to   { opacity: 1; transform: translateX(0); }
+        }
+        @keyframes toastOut {
+            from { opacity: 1; transform: translateX(0); }
+            to   { opacity: 0; transform: translateX(40px); }
+        }
+        @keyframes toastProgress {
+            from { width: 100%; }
+            to   { width: 0%; }
+        }
+
+        /* ─── Modal / Confirm Dialog ───────────── */
+        .modal-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.6);
+            backdrop-filter: blur(4px);
+            z-index: 9000;
+            display: grid;
+            place-items: center;
+            opacity: 0;
+            visibility: hidden;
+            transition: all 0.2s;
+        }
+        .modal-overlay.visible {
+            opacity: 1;
+            visibility: visible;
+        }
+        .modal {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 24px;
+            min-width: 340px;
+            max-width: 440px;
+            box-shadow: 0 8px 40px rgba(0,0,0,0.5);
+            transform: scale(0.95) translateY(10px);
+            transition: transform 0.2s;
+        }
+        .modal-overlay.visible .modal {
+            transform: scale(1) translateY(0);
+        }
+        .modal-title {
+            font-size: 14px;
+            font-weight: 600;
+            margin-bottom: 8px;
+        }
+        .modal-message {
+            font-size: 12px;
+            color: var(--text-dim);
+            line-height: 1.6;
+            margin-bottom: 20px;
+        }
+        .modal-actions {
+            display: flex;
+            gap: 8px;
+            justify-content: flex-end;
+        }
+        .modal-actions .btn {
+            min-width: 90px;
+            font-size: 11px;
+            padding: 8px 16px;
+        }
+
+        /* ─── Settings Panel ───────────────────── */
+        .settings-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.4);
+            z-index: 8000;
+            opacity: 0;
+            visibility: hidden;
+            transition: all 0.25s;
+        }
+        .settings-overlay.visible {
+            opacity: 1;
+            visibility: visible;
+        }
+        .settings-panel {
+            position: fixed;
+            top: 0; right: 0; bottom: 0;
+            width: 340px;
+            background: var(--surface);
+            border-left: 1px solid var(--border);
+            z-index: 8001;
+            transform: translateX(100%);
+            transition: transform 0.3s ease;
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto;
+        }
+        .settings-panel.open {
+            transform: translateX(0);
+        }
+        .settings-header {
+            padding: 16px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .settings-title {
+            font-family: var(--mono);
+            font-size: 12px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            color: var(--accent);
+        }
+        .settings-close {
+            width: 28px; height: 28px;
+            background: transparent;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            color: var(--text-dim);
+            cursor: pointer;
+            display: grid;
+            place-items: center;
+            font-size: 14px;
+            transition: all var(--transition);
+        }
+        .settings-close:hover {
+            background: var(--surface2);
+            color: var(--text);
+        }
+        .settings-body {
+            padding: 16px;
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+        .setting-group {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .setting-label {
+            font-family: var(--mono);
+            font-size: 10px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: var(--text-dim);
+        }
+        .setting-desc {
+            font-size: 10px;
+            color: var(--text-dim);
+            opacity: 0.7;
+            line-height: 1.4;
+        }
+        .setting-select {
+            font-family: var(--mono);
+            font-size: 11px;
+            padding: 8px 10px;
+            background: var(--surface2);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            color: var(--text);
+            cursor: pointer;
+            transition: border-color var(--transition);
+            appearance: none;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%235a7090'/%3E%3C/svg%3E");
+            background-repeat: no-repeat;
+            background-position: right 10px center;
+            padding-right: 28px;
+        }
+        .setting-select:hover,
+        .setting-select:focus {
+            border-color: var(--accent);
+            outline: none;
+        }
+        .setting-range-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .setting-range {
+            flex: 1;
+            -webkit-appearance: none;
+            appearance: none;
+            height: 4px;
+            background: var(--surface2);
+            border-radius: 2px;
+            outline: none;
+        }
+        .setting-range::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 14px; height: 14px;
+            border-radius: 50%;
+            background: var(--accent);
+            cursor: pointer;
+            border: 2px solid var(--bg);
+            box-shadow: 0 0 6px var(--accent-dim);
+        }
+        .setting-range::-moz-range-thumb {
+            width: 14px; height: 14px;
+            border-radius: 50%;
+            background: var(--accent);
+            cursor: pointer;
+            border: 2px solid var(--bg);
+        }
+        .setting-range-value {
+            font-family: var(--mono);
+            font-size: 11px;
+            font-weight: 600;
+            color: var(--accent);
+            min-width: 36px;
+            text-align: right;
+        }
+        .settings-footer {
+            padding: 16px;
+            border-top: 1px solid var(--border);
+        }
+
+        /* ─── Keyboard Shortcuts Help ──────────── */
+        .shortcuts-help {
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.6);
+            backdrop-filter: blur(4px);
+            z-index: 9500;
+            display: grid;
+            place-items: center;
+            opacity: 0;
+            visibility: hidden;
+            transition: all 0.2s;
+        }
+        .shortcuts-help.visible {
+            opacity: 1;
+            visibility: visible;
+        }
+        .shortcuts-panel {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 24px;
+            min-width: 320px;
+            max-width: 400px;
+            box-shadow: 0 8px 40px rgba(0,0,0,0.5);
+        }
+        .shortcuts-title {
+            font-family: var(--mono);
+            font-size: 12px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            color: var(--accent);
+            margin-bottom: 16px;
+        }
+        .shortcut-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 6px 0;
+            font-size: 11px;
+            border-bottom: 1px solid var(--border);
+        }
+        .shortcut-row:last-child { border-bottom: none; }
+        .shortcut-key {
+            font-family: var(--mono);
+            font-size: 10px;
+            padding: 2px 8px;
+            background: var(--surface2);
+            border: 1px solid var(--border);
+            border-radius: 3px;
+            color: var(--accent);
+            font-weight: 600;
+        }
+        .shortcut-desc {
+            color: var(--text-dim);
+        }
+
+        /* scrollbar */
+        ::-webkit-scrollbar { width: 4px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+        ::-webkit-scrollbar-thumb:hover { background: var(--text-dim); }
+
+        /* Loading spinner */
+        .spinner {
+            width: 14px; height: 14px;
+            border: 2px solid var(--border);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            display: inline-block;
+        }
+        .spinner.dark {
+            border-color: rgba(0,0,0,0.2);
+            border-top-color: var(--bg);
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* Placeholder text */
+        .placeholder-text {
+            font-size: 10px;
+            color: var(--text-dim);
+            font-family: var(--mono);
+            padding: 4px 0;
+        }
+
+        /* ─── Responsive ───────────────────────── */
+        @media (max-width: 900px) {
+            .app {
+                grid-template-columns: 1fr;
+                grid-template-rows: 52px 1fr auto;
+            }
+            .sidebar {
+                grid-row: 3;
+                border-right: none;
+                border-top: 1px solid var(--border);
+                max-height: 40vh;
+                overflow-y: auto;
+            }
+            .viewer {
+                grid-row: 2;
+            }
+            .app.sidebar-collapsed .sidebar {
+                display: none;
+            }
+            .status-bar {
+                display: none;
+            }
+        }
+
+        @media (max-width: 600px) {
+            .app {
+                grid-template-columns: 1fr;
+                grid-template-rows: 48px 1fr;
+            }
+            .sidebar {
+                position: fixed;
+                top: 48px;
+                left: 0;
+                bottom: 0;
+                width: 100%;
+                max-height: none;
+                z-index: 500;
+                transform: translateX(-100%);
+                transition: transform 0.3s ease;
+                border-right: none;
+            }
+            .sidebar.mobile-open {
+                transform: translateX(0);
+            }
+            .app.sidebar-collapsed .sidebar {
+                display: flex;
+            }
+            .btn {
+                padding: 12px 14px;
+                min-height: 44px;
+            }
+            .settings-panel {
+                width: 100%;
+            }
+            .title {
+                font-size: 13px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="app" id="app">
+        <!-- Header -->
+        <header class="header">
+            <div class="header-left">
+                <button class="sidebar-toggle" id="sidebar-toggle" onclick="toggleSidebar()" title="Toggle sidebar">&#9776;</button>
+                <div class="logo"></div>
+                <div class="title">Room<span>Mapper</span></div>
+            </div>
+            <div class="header-right">
+                <div class="status-bar">
+                    <div class="status-item">
+                        <div class="status-dot" id="dot-model"></div>
+                        <span id="status-model">Model: —</span>
+                    </div>
+                    <div class="status-item">
+                        <div class="status-dot" id="dot-camera"></div>
+                        <span id="status-camera">Kamera: —</span>
+                    </div>
+                    <div class="status-item">
+                        <div class="status-dot" id="dot-wifi"></div>
+                        <span>Wi-Fi</span>
+                    </div>
+                    <div class="status-item">
+                        <div class="status-dot" id="dot-vo"></div>
+                        <span>VO</span>
+                    </div>
+                    <div class="status-item">
+                        <div class="status-dot" id="dot-ble"></div>
+                        <span>BLE</span>
+                    </div>
+                </div>
+                <button class="header-btn" id="btn-shortcuts" onclick="toggleShortcutsHelp()" title="Klávesové zkratky (?)">?</button>
+                <button class="header-btn" id="btn-settings" onclick="toggleSettings()" title="Nastavení">&#9881;</button>
+            </div>
+        </header>
+
+        <!-- Sidebar -->
+        <aside class="sidebar" id="sidebar">
+            <!-- Workflow Stepper -->
+            <div class="workflow-stepper">
+                <div class="step active" id="step-1">
+                    <div class="step-num">1</div>
+                    <span>Init</span>
+                </div>
+                <div class="step-line" id="step-line-1"></div>
+                <div class="step" id="step-2">
+                    <div class="step-num">2</div>
+                    <span>Sken</span>
+                </div>
+                <div class="step-line" id="step-line-2"></div>
+                <div class="step" id="step-3">
+                    <div class="step-num">3</div>
+                    <span>Export</span>
+                </div>
+            </div>
+
+            <!-- Camera -->
+            <div class="panel open" id="panel-camera">
+                <div class="panel-header" onclick="togglePanel('panel-camera')">
+                    <div class="panel-title">
+                        <span class="panel-icon">&#9673;</span>
+                        Kamera
+                    </div>
+                    <span class="panel-arrow">&#9654;</span>
+                </div>
+                <div class="panel-body">
+                    <div class="camera-container">
+                        <img id="camera-feed" src="" alt="Kamera">
+                        <div class="camera-overlay" id="camera-overlay">
+                            <div class="scan-line"></div>
+                        </div>
+                        <div class="crosshair">
+                            <div class="crosshair-corner tl"></div>
+                            <div class="crosshair-corner tr"></div>
+                            <div class="crosshair-corner bl"></div>
+                            <div class="crosshair-corner br"></div>
+                            <div class="crosshair-center"></div>
+                        </div>
+                    </div>
+                    <div class="depth-preview" id="depth-preview">
+                        Depth mapa se zobrazí po zachycení
+                    </div>
+                </div>
+            </div>
+
+            <!-- Actions -->
+            <div class="panel open" id="panel-actions">
+                <div class="panel-header" onclick="togglePanel('panel-actions')">
+                    <div class="panel-title">
+                        <span class="panel-icon">&#9881;</span>
+                        Ovládání
+                    </div>
+                    <span class="panel-arrow">&#9654;</span>
+                </div>
+                <div class="panel-body">
+                    <div class="actions">
+                        <button class="btn btn-primary" id="btn-init" onclick="initSystem()">
+                            &#9889; Inicializovat systém
+                        </button>
+                        <button class="btn btn-primary" id="btn-capture" onclick="capture()" disabled>
+                            &#128247; Zachytit snímek
+                            <span class="shortcut-badge">Space</span>
+                        </button>
+                        <div class="btn-row">
+                            <button class="btn" id="btn-export" onclick="exportPLY()" disabled>
+                                &#128190; Export PLY
+                            </button>
+                            <button class="btn btn-danger" id="btn-reset" onclick="resetAll()">
+                                &#10005; Reset
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Stats -->
+            <div class="panel" id="panel-stats">
+                <div class="panel-header" onclick="togglePanel('panel-stats')">
+                    <div class="panel-title">
+                        <span class="panel-icon">&#9632;</span>
+                        Statistiky
+                    </div>
+                    <span class="panel-arrow">&#9654;</span>
+                </div>
+                <div class="panel-body">
+                    <div class="stats-grid">
+                        <div class="stat-card">
+                            <div class="stat-value" id="stat-captures">0</div>
+                            <div class="stat-label">Snímků</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value" id="stat-points">0</div>
+                            <div class="stat-label">Bodů</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value" id="stat-wifi">0</div>
+                            <div class="stat-label">Wi-Fi AP</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value" id="stat-time">0s</div>
+                            <div class="stat-label">Depth čas</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value" id="stat-vo">—</div>
+                            <div class="stat-label">VO metoda</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value" id="stat-ble">0</div>
+                            <div class="stat-label">BLE zař.</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Wi-Fi -->
+            <div class="panel" id="panel-wifi">
+                <div class="panel-header" onclick="togglePanel('panel-wifi')">
+                    <div class="panel-title">
+                        <span class="panel-icon">&#8226;</span>
+                        Wi-Fi sítě
+                    </div>
+                    <span class="panel-arrow">&#9654;</span>
+                </div>
+                <div class="panel-body">
+                    <div class="wifi-list" id="wifi-list">
+                        <div class="placeholder-text">Klikni Zachytit pro sken sítí</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Bluetooth -->
+            <div class="panel" id="panel-ble">
+                <div class="panel-header" onclick="togglePanel('panel-ble')">
+                    <div class="panel-title">
+                        <span class="panel-icon">&#9687;</span>
+                        Bluetooth BLE
+                    </div>
+                    <span class="panel-arrow">&#9654;</span>
+                </div>
+                <div class="panel-body">
+                    <div class="wifi-list" id="ble-list">
+                        <div class="placeholder-text">BLE sken po zachycení snímku</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Captures -->
+            <div class="panel" id="panel-captures">
+                <div class="panel-header" onclick="togglePanel('panel-captures')">
+                    <div class="panel-title">
+                        <span class="panel-icon">&#9635;</span>
+                        Zachycené snímky
+                    </div>
+                    <span class="panel-arrow">&#9654;</span>
+                </div>
+                <div class="panel-body">
+                    <div class="captures-log" id="captures-log">
+                        <div class="placeholder-text">Zatím žádné snímky</div>
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- 3D Viewer -->
+        <main class="viewer" id="viewer">
+            <canvas id="three-canvas"></canvas>
+
+            <div class="empty-state" id="empty-state">
+                <div>
+                    <div class="empty-state-icon">&#9651;</div>
+                    <h2 id="empty-state-title">Připraven ke skenování</h2>
+                    <p id="empty-state-desc">Klikni na „Inicializovat systém" pro načtení AI modelu a spuštění kamery.</p>
+                </div>
+            </div>
+
+            <!-- Viewer Toolbar (top) -->
+            <div class="viewer-toolbar" id="viewer-toolbar" style="display:none;">
+                <div class="toolbar-group">
+                    <button class="toolbar-btn" onclick="resetCamera()" title="Reset pohled (R)">&#8634;</button>
+                    <button class="toolbar-btn" onclick="togglePointSize(-1)" title="Menší body (-)">&#8722;</button>
+                    <button class="toolbar-btn" onclick="togglePointSize(1)" title="Větší body (+)">&#43;</button>
+                </div>
+                <div class="toolbar-group">
+                    <button class="toolbar-btn active" id="tb-grid" onclick="toggleGrid()" title="Mřížka (G)">&#9638;</button>
+                    <button class="toolbar-btn active" id="tb-axes" onclick="toggleAxes()" title="Osy (A)">&#10010;</button>
+                    <button class="toolbar-btn" id="tb-fullscreen" onclick="toggleFullscreen()" title="Celá obrazovka (F)">&#9723;</button>
+                </div>
+            </div>
+
+            <!-- Viewer Info (bottom) -->
+            <div class="viewer-overlay">
+                <div class="viewer-info" id="viewer-info">
+                    Bodů: 0 &#183; Myš: otáčení &#183; Scroll: zoom &#183; Shift+myš: posun
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Toast Container -->
+    <div class="toast-container" id="toast-container"></div>
+
+    <!-- Modal Overlay -->
+    <div class="modal-overlay" id="modal-overlay">
+        <div class="modal">
+            <div class="modal-title" id="modal-title">Potvrzení</div>
+            <div class="modal-message" id="modal-message"></div>
+            <div class="modal-actions">
+                <button class="btn" id="modal-cancel" onclick="resolveModal(false)">Zrušit</button>
+                <button class="btn btn-danger" id="modal-confirm" onclick="resolveModal(true)">Potvrdit</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Settings Panel -->
+    <div class="settings-overlay" id="settings-overlay" onclick="closeSettings()"></div>
+    <div class="settings-panel" id="settings-panel">
+        <div class="settings-header">
+            <div class="settings-title">Nastavení</div>
+            <button class="settings-close" onclick="closeSettings()">&#10005;</button>
+        </div>
+        <div class="settings-body">
+            <div class="setting-group">
+                <div class="setting-label">AI Model</div>
+                <div class="setting-desc">Přesnější model vyžaduje GPU a je pomalejší</div>
+                <select class="setting-select" id="setting-model">
+                    <option value="MiDaS_small">MiDaS Small (CPU, rychlý)</option>
+                    <option value="DPT_Hybrid">DPT Hybrid (GPU, přesný)</option>
+                    <option value="DepthAnything_small">Depth Anything v2 (kvalita/rychlost)</option>
+                </select>
+            </div>
+            <div class="setting-group">
+                <div class="setting-label">Max hloubka</div>
+                <div class="setting-desc">Maximální vzdálenost v metrech</div>
+                <div class="setting-range-row">
+                    <input type="range" class="setting-range" id="setting-depth" min="1" max="20" step="0.5" value="5">
+                    <span class="setting-range-value" id="setting-depth-val">5.0 m</span>
+                </div>
+            </div>
+            <div class="setting-group">
+                <div class="setting-label">Downsample</div>
+                <div class="setting-desc">Vyšší = méně bodů, rychlejší zpracování</div>
+                <div class="setting-range-row">
+                    <input type="range" class="setting-range" id="setting-downsample" min="1" max="8" step="1" value="4">
+                    <span class="setting-range-value" id="setting-downsample-val">4x</span>
+                </div>
+            </div>
+            <div class="setting-group">
+                <div class="setting-label">Velikost bodů</div>
+                <div class="setting-desc">Velikost bodů v 3D vizualizaci</div>
+                <div class="setting-range-row">
+                    <input type="range" class="setting-range" id="setting-pointsize" min="0.5" max="8" step="0.5" value="2.5">
+                    <span class="setting-range-value" id="setting-pointsize-val">2.5</span>
+                </div>
+            </div>
+            <div style="height:1px; background:var(--border); margin:8px 0;"></div>
+            <div class="setting-group">
+                <div class="setting-label">Zpracování point cloudu</div>
+            </div>
+            <div class="setting-group">
+                <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-family:var(--mono); font-size:11px;">
+                    <input type="checkbox" id="setting-bilateral" checked style="accent-color:var(--accent);">
+                    Bilateral filter
+                </label>
+                <div class="setting-desc">Vyhlazuje depth mapu při zachování hran</div>
+            </div>
+            <div class="setting-group">
+                <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-family:var(--mono); font-size:11px;">
+                    <input type="checkbox" id="setting-outlier" checked style="accent-color:var(--accent);">
+                    Outlier removal
+                </label>
+                <div class="setting-desc">Odstraňuje statistické outliery z point cloudu</div>
+            </div>
+            <div class="setting-group">
+                <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-family:var(--mono); font-size:11px;">
+                    <input type="checkbox" id="setting-icp" checked style="accent-color:var(--accent);">
+                    ICP registrace
+                </label>
+                <div class="setting-desc">Zjemňuje zarovnání point cloudů (vyžaduje open3d)</div>
+                <span class="setting-desc" id="icp-status" style="color:var(--text-dim); font-style:italic;"></span>
+            </div>
+            <div style="height:1px; background:var(--border); margin:8px 0;"></div>
+            <div class="setting-group">
+                <div class="setting-label">Senzory</div>
+            </div>
+            <div class="setting-group">
+                <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-family:var(--mono); font-size:11px;">
+                    <input type="checkbox" id="setting-bluetooth" checked style="accent-color:var(--accent2);">
+                    Bluetooth BLE sken
+                </label>
+                <div class="setting-desc">Skenuje BLE zařízení při capture (vyžaduje bleak)</div>
+                <span class="setting-desc" id="ble-status" style="color:var(--text-dim); font-style:italic;"></span>
+            </div>
+        </div>
+        <div class="settings-footer">
+            <button class="btn btn-primary" onclick="saveSettings()" style="width:100%;">
+                Uložit nastavení
+            </button>
+        </div>
+    </div>
+
+    <!-- Keyboard Shortcuts Help -->
+    <div class="shortcuts-help" id="shortcuts-help">
+        <div class="shortcuts-panel">
+            <div class="shortcuts-title">Klávesové zkratky</div>
+            <div class="shortcut-row">
+                <span class="shortcut-desc">Zachytit snímek</span>
+                <span class="shortcut-key">Space</span>
+            </div>
+            <div class="shortcut-row">
+                <span class="shortcut-desc">Reset pohled kamery</span>
+                <span class="shortcut-key">R</span>
+            </div>
+            <div class="shortcut-row">
+                <span class="shortcut-desc">Zvětšit body</span>
+                <span class="shortcut-key">+</span>
+            </div>
+            <div class="shortcut-row">
+                <span class="shortcut-desc">Zmenšit body</span>
+                <span class="shortcut-key">-</span>
+            </div>
+            <div class="shortcut-row">
+                <span class="shortcut-desc">Mřížka zapnout/vypnout</span>
+                <span class="shortcut-key">G</span>
+            </div>
+            <div class="shortcut-row">
+                <span class="shortcut-desc">Osy zapnout/vypnout</span>
+                <span class="shortcut-key">A</span>
+            </div>
+            <div class="shortcut-row">
+                <span class="shortcut-desc">Celá obrazovka</span>
+                <span class="shortcut-key">F</span>
+            </div>
+            <div class="shortcut-row">
+                <span class="shortcut-desc">Zobrazit/skrýt nápovědu</span>
+                <span class="shortcut-key">?</span>
+            </div>
+            <div class="shortcut-row">
+                <span class="shortcut-desc">Zavřít dialog / panel</span>
+                <span class="shortcut-key">Esc</span>
+            </div>
+            <div style="margin-top: 16px; text-align: center;">
+                <button class="btn" onclick="toggleShortcutsHelp()" style="font-size:10px;">Zavřít</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    // ═══════════════════════════════════════════════════════════
+    //  Toast Notification System
+    // ═══════════════════════════════════════════════════════════
+
+    function showToast(message, type = 'info', duration = 4000) {
+        const container = document.getElementById('toast-container');
+        const toast = document.createElement('div');
+        toast.className = `toast toast-${type}`;
+
+        const icons = { success: '✓', error: '✕', info: 'ℹ' };
+        toast.innerHTML = `
+            <span class="toast-icon">${icons[type] || icons.info}</span>
+            <span class="toast-message">${message}</span>
+            <button class="toast-close" onclick="this.parentElement.remove()">&#10005;</button>
+            <div class="toast-progress" style="animation-duration:${duration}ms;"></div>
+        `;
+
+        container.appendChild(toast);
+        setTimeout(() => {
+            toast.classList.add('removing');
+            setTimeout(() => toast.remove(), 250);
+        }, duration);
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    //  Custom Modal / Confirm Dialog
+    // ═══════════════════════════════════════════════════════════
+
+    let modalResolve = null;
+
+    function showConfirm(title, message) {
+        return new Promise((resolve) => {
+            modalResolve = resolve;
+            document.getElementById('modal-title').textContent = title;
+            document.getElementById('modal-message').textContent = message;
+            document.getElementById('modal-overlay').classList.add('visible');
+        });
+    }
+
+    function resolveModal(result) {
+        document.getElementById('modal-overlay').classList.remove('visible');
+        if (modalResolve) {
+            modalResolve(result);
+            modalResolve = null;
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    //  Workflow Stepper
+    // ═══════════════════════════════════════════════════════════
+
+    let currentStep = 1;
+
+    function updateWorkflowStep(step) {
+        currentStep = step;
+        for (let i = 1; i <= 3; i++) {
+            const el = document.getElementById(`step-${i}`);
+            el.classList.remove('active', 'completed');
+            if (i < step) el.classList.add('completed');
+            else if (i === step) el.classList.add('active');
+        }
+        // Update step lines
+        document.getElementById('step-line-1').className = step > 1 ? 'step-line done' : 'step-line';
+        document.getElementById('step-line-2').className = step > 2 ? 'step-line done' : 'step-line';
+
+        // Update empty state text based on step
+        updateEmptyState();
+    }
+
+    function updateEmptyState() {
+        const title = document.getElementById('empty-state-title');
+        const desc = document.getElementById('empty-state-desc');
+        if (!title) return;
+
+        if (currentStep === 1) {
+            title.textContent = 'Připraven ke skenování';
+            desc.textContent = 'Klikni na „Inicializovat systém" pro načtení AI modelu a spuštění kamery.';
+        } else if (currentStep === 2) {
+            title.textContent = 'Zachyť první snímek';
+            desc.textContent = 'Namiř notebook na místnost a klikni „Zachytit snímek" nebo stiskni mezerník. 3D model se bude stavět v reálném čase.';
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    //  Collapsible Panels
+    // ═══════════════════════════════════════════════════════════
+
+    function togglePanel(panelId) {
+        document.getElementById(panelId).classList.toggle('open');
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    //  Sidebar Toggle
+    // ═══════════════════════════════════════════════════════════
+
+    let sidebarOpen = true;
+
+    function toggleSidebar() {
+        const app = document.getElementById('app');
+        const sidebar = document.getElementById('sidebar');
+        sidebarOpen = !sidebarOpen;
+
+        if (window.innerWidth <= 600) {
+            sidebar.classList.toggle('mobile-open');
+        } else {
+            app.classList.toggle('sidebar-collapsed');
+        }
+
+        // Resize Three.js after transition
+        setTimeout(handleResize, 350);
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    //  Settings Panel
+    // ═══════════════════════════════════════════════════════════
+
+    function toggleSettings() {
+        const panel = document.getElementById('settings-panel');
+        const overlay = document.getElementById('settings-overlay');
+        const btn = document.getElementById('btn-settings');
+        const isOpen = panel.classList.contains('open');
+
+        if (isOpen) {
+            closeSettings();
+        } else {
+            panel.classList.add('open');
+            overlay.classList.add('visible');
+            btn.classList.add('active');
+            loadSettings();
+        }
+    }
+
+    function closeSettings() {
+        document.getElementById('settings-panel').classList.remove('open');
+        document.getElementById('settings-overlay').classList.remove('visible');
+        document.getElementById('btn-settings').classList.remove('active');
+    }
+
+    async function loadSettings() {
+        try {
+            const resp = await fetch('/api/settings');
+            const data = await resp.json();
+            document.getElementById('setting-model').value = data.model_type;
+            document.getElementById('setting-depth').value = data.max_depth;
+            document.getElementById('setting-depth-val').textContent = data.max_depth.toFixed(1) + ' m';
+            document.getElementById('setting-downsample').value = data.downsample;
+            document.getElementById('setting-downsample-val').textContent = data.downsample + 'x';
+
+            // New settings
+            document.getElementById('setting-bilateral').checked = data.bilateral_filter;
+            document.getElementById('setting-outlier').checked = data.outlier_removal;
+            document.getElementById('setting-icp').checked = data.use_icp;
+            document.getElementById('setting-bluetooth').checked = data.use_bluetooth;
+
+            // Availability indicators
+            const icpStatus = document.getElementById('icp-status');
+            if (data.icp_available) {
+                icpStatus.textContent = 'open3d nalezen';
+                icpStatus.style.color = 'var(--accent)';
+            } else {
+                icpStatus.textContent = 'open3d nenalezen — ICP nedostupne';
+                icpStatus.style.color = 'var(--warn)';
+                document.getElementById('setting-icp').disabled = true;
+            }
+
+            const bleStatus = document.getElementById('ble-status');
+            if (data.ble_available) {
+                bleStatus.textContent = 'bleak nalezen';
+                bleStatus.style.color = 'var(--accent)';
+            } else {
+                bleStatus.textContent = 'bleak nenalezen — BLE nedostupne';
+                bleStatus.style.color = 'var(--warn)';
+                document.getElementById('setting-bluetooth').disabled = true;
+            }
+        } catch (e) {
+            // Use defaults from UI
+        }
+    }
+
+    async function saveSettings() {
+        const settings = {
+            model_type: document.getElementById('setting-model').value,
+            max_depth: parseFloat(document.getElementById('setting-depth').value),
+            downsample: parseInt(document.getElementById('setting-downsample').value),
+            bilateral_filter: document.getElementById('setting-bilateral').checked,
+            outlier_removal: document.getElementById('setting-outlier').checked,
+            use_icp: document.getElementById('setting-icp').checked,
+            use_bluetooth: document.getElementById('setting-bluetooth').checked,
+        };
+
+        try {
+            const resp = await fetch('/api/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(settings),
+            });
+            const data = await resp.json();
+            closeSettings();
+            if (data.requires_reinit) {
+                showToast('Nastavení uloženo — změna modelu vyžaduje reinicializaci', 'info', 5000);
+            } else {
+                showToast('Nastavení uloženo', 'success');
+            }
+        } catch (e) {
+            showToast('Chyba při ukládání nastavení', 'error');
+        }
+    }
+
+    // Settings range inputs live update
+    document.getElementById('setting-depth').addEventListener('input', function() {
+        document.getElementById('setting-depth-val').textContent = parseFloat(this.value).toFixed(1) + ' m';
+    });
+    document.getElementById('setting-downsample').addEventListener('input', function() {
+        document.getElementById('setting-downsample-val').textContent = this.value + 'x';
+    });
+    document.getElementById('setting-pointsize').addEventListener('input', function() {
+        const val = parseFloat(this.value);
+        document.getElementById('setting-pointsize-val').textContent = val.toFixed(1);
+        pointSize = val;
+        if (pointCloud) {
+            pointCloud.forEach(pc => { pc.material.size = pointSize * 0.01; });
+        }
+    });
+
+    // ═══════════════════════════════════════════════════════════
+    //  Keyboard Shortcuts Help
+    // ═══════════════════════════════════════════════════════════
+
+    function toggleShortcutsHelp() {
+        const el = document.getElementById('shortcuts-help');
+        el.classList.toggle('visible');
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    //  Three.js 3D Point Cloud Viewer
+    // ═══════════════════════════════════════════════════════════
+
+    let scene, camera, renderer, pointCloud, gridHelper, axesHelper;
+    let isMouseDown = false, isShift = false;
+    let mouseX = 0, mouseY = 0;
+    let camTheta = Math.PI / 4, camPhi = Math.PI / 4, camDist = 8;
+    let camTarget = new THREE.Vector3(0, 0, 0);
+    let pointSize = 2.5;
+    let totalPoints = 0;
+    let gridVisible = true, axesVisible = true;
+
+    function initThree() {
+        const canvas = document.getElementById('three-canvas');
+        const container = document.getElementById('viewer');
+
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0a0e14);
+        scene.fog = new THREE.Fog(0x0a0e14, 15, 30);
+
+        camera = new THREE.PerspectiveCamera(
+            60, container.clientWidth / container.clientHeight, 0.1, 100
+        );
+        updateCameraPosition();
+
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+        renderer.setSize(container.clientWidth, container.clientHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+
+        // Grid
+        gridHelper = new THREE.GridHelper(20, 40, 0x243040, 0x1a2230);
+        scene.add(gridHelper);
+
+        // Axes
+        axesHelper = new THREE.AxesHelper(2);
+        scene.add(axesHelper);
+
+        // Ambient light
+        scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+
+        // Mouse controls
+        canvas.addEventListener('mousedown', (e) => {
+            isMouseDown = true;
+            mouseX = e.clientX;
+            mouseY = e.clientY;
+        });
+        canvas.addEventListener('mouseup', () => isMouseDown = false);
+        canvas.addEventListener('mouseleave', () => isMouseDown = false);
+        canvas.addEventListener('mousemove', (e) => {
+            if (!isMouseDown) return;
+            const dx = e.clientX - mouseX;
+            const dy = e.clientY - mouseY;
+            mouseX = e.clientX;
+            mouseY = e.clientY;
+
+            if (isShift) {
+                // Pan
+                const right = new THREE.Vector3();
+                const up = new THREE.Vector3(0, 1, 0);
+                camera.getWorldDirection(right);
+                right.cross(up).normalize();
+                camTarget.add(right.multiplyScalar(-dx * 0.01));
+                camTarget.y += dy * 0.01;
+            } else {
+                // Orbit
+                camTheta -= dx * 0.005;
+                camPhi = Math.max(0.1, Math.min(Math.PI - 0.1, camPhi - dy * 0.005));
+            }
+            updateCameraPosition();
+        });
+
+        canvas.addEventListener('wheel', (e) => {
+            camDist *= 1 + e.deltaY * 0.001;
+            camDist = Math.max(1, Math.min(30, camDist));
+            updateCameraPosition();
+            e.preventDefault();
+        }, { passive: false });
+
+        // Resize
+        window.addEventListener('resize', handleResize);
+
+        animate();
+    }
+
+    function handleResize() {
+        const container = document.getElementById('viewer');
+        if (!container || !camera || !renderer) return;
+        camera.aspect = container.clientWidth / container.clientHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(container.clientWidth, container.clientHeight);
+    }
+
+    function updateCameraPosition() {
+        camera.position.set(
+            camTarget.x + camDist * Math.sin(camPhi) * Math.cos(camTheta),
+            camTarget.y + camDist * Math.cos(camPhi),
+            camTarget.z + camDist * Math.sin(camPhi) * Math.sin(camTheta)
+        );
+        camera.lookAt(camTarget);
+    }
+
+    function animate() {
+        requestAnimationFrame(animate);
+        renderer.render(scene, camera);
+    }
+
+    function addPointsToScene(points, colors) {
+        const geometry = new THREE.BufferGeometry();
+
+        const positions = new Float32Array(points.length * 3);
+        const colorsArr = new Float32Array(colors.length * 3);
+
+        for (let i = 0; i < points.length; i++) {
+            positions[i * 3] = points[i][0];
+            positions[i * 3 + 1] = points[i][1];
+            positions[i * 3 + 2] = points[i][2];
+            colorsArr[i * 3] = colors[i][0];
+            colorsArr[i * 3 + 1] = colors[i][1];
+            colorsArr[i * 3 + 2] = colors[i][2];
+        }
+
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geometry.setAttribute('color', new THREE.BufferAttribute(colorsArr, 3));
+
+        const material = new THREE.PointsMaterial({
+            size: pointSize * 0.01,
+            vertexColors: true,
+            sizeAttenuation: true,
+            transparent: true,
+            opacity: 0.85,
+        });
+
+        const cloud = new THREE.Points(geometry, material);
+        scene.add(cloud);
+
+        if (!pointCloud) pointCloud = [];
+        pointCloud.push(cloud);
+
+        totalPoints += points.length;
+        document.getElementById('viewer-info').textContent =
+            `Bodů: ${totalPoints.toLocaleString()} \u00B7 Myš: otáčení \u00B7 Scroll: zoom \u00B7 Shift+myš: posun`;
+
+        // Hide empty state, show toolbar
+        document.getElementById('empty-state').style.display = 'none';
+        document.getElementById('viewer-toolbar').style.display = '';
+    }
+
+    function clearPointCloud() {
+        if (pointCloud) {
+            pointCloud.forEach(pc => {
+                scene.remove(pc);
+                pc.geometry.dispose();
+                pc.material.dispose();
+            });
+            pointCloud = [];
+        }
+        totalPoints = 0;
+        document.getElementById('empty-state').style.display = 'grid';
+        document.getElementById('viewer-toolbar').style.display = 'none';
+        document.getElementById('viewer-info').textContent =
+            'Bodů: 0 \u00B7 Myš: otáčení \u00B7 Scroll: zoom \u00B7 Shift+myš: posun';
+    }
+
+    function resetCamera() {
+        camTheta = Math.PI / 4;
+        camPhi = Math.PI / 4;
+        camDist = 8;
+        camTarget.set(0, 0, 0);
+        updateCameraPosition();
+    }
+
+    function togglePointSize(dir) {
+        pointSize = Math.max(0.5, Math.min(8, pointSize + dir * 0.5));
+        if (pointCloud) {
+            pointCloud.forEach(pc => {
+                pc.material.size = pointSize * 0.01;
+            });
+        }
+        // Sync settings slider
+        document.getElementById('setting-pointsize').value = pointSize;
+        document.getElementById('setting-pointsize-val').textContent = pointSize.toFixed(1);
+    }
+
+    function toggleGrid() {
+        gridVisible = !gridVisible;
+        gridHelper.visible = gridVisible;
+        document.getElementById('tb-grid').classList.toggle('active', gridVisible);
+    }
+
+    function toggleAxes() {
+        axesVisible = !axesVisible;
+        axesHelper.visible = axesVisible;
+        document.getElementById('tb-axes').classList.toggle('active', axesVisible);
+    }
+
+    function toggleFullscreen() {
+        const viewer = document.getElementById('viewer');
+        if (!document.fullscreenElement) {
+            viewer.requestFullscreen().then(() => {
+                document.getElementById('tb-fullscreen').classList.add('active');
+                setTimeout(handleResize, 100);
+            }).catch(() => {});
+        } else {
+            document.exitFullscreen().then(() => {
+                document.getElementById('tb-fullscreen').classList.remove('active');
+                setTimeout(handleResize, 100);
+            }).catch(() => {});
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    //  Capture highlight (hover on capture list item)
+    // ═══════════════════════════════════════════════════════════
+
+    let captureDataStore = []; // local store of capture responses
+
+    function highlightCapture(index) {
+        if (!pointCloud) return;
+        pointCloud.forEach((pc, i) => {
+            pc.material.opacity = (i === index) ? 1.0 : 0.25;
+        });
+    }
+
+    function unhighlightCaptures() {
+        if (!pointCloud) return;
+        pointCloud.forEach(pc => {
+            pc.material.opacity = 0.85;
+        });
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    //  API calls
+    // ═══════════════════════════════════════════════════════════
+
+    let systemReady = false;
+
+    async function initSystem() {
+        const btn = document.getElementById('btn-init');
+        btn.innerHTML = '<span class="spinner dark"></span> Načítám model...';
+        btn.disabled = true;
+
+        document.getElementById('dot-model').classList.add('loading');
+        document.getElementById('status-model').textContent = 'Model: načítám...';
+
+        // Start init
+        await fetch('/api/init', { method: 'POST' });
+
+        // Start video feed
+        document.getElementById('camera-feed').src = '/video_feed';
+        document.getElementById('dot-camera').classList.add('active');
+        document.getElementById('status-camera').textContent = 'Kamera: OK';
+
+        // Poll for model loaded
+        const checkModel = setInterval(async () => {
+            try {
+                const resp = await fetch('/api/status');
+                const data = await resp.json();
+
+                if (data.model_loaded) {
+                    clearInterval(checkModel);
+                    document.getElementById('dot-model').classList.remove('loading');
+                    document.getElementById('dot-model').classList.add('active');
+                    document.getElementById('status-model').textContent = 'Model: OK \u2713';
+                    btn.innerHTML = '\u2713 Systém připraven';
+                    btn.classList.remove('btn-primary');
+                    btn.disabled = false;
+                    btn.onclick = null;
+                    btn.style.cursor = 'default';
+
+                    document.getElementById('btn-capture').disabled = false;
+                    document.getElementById('btn-export').disabled = false;
+                    systemReady = true;
+
+                    // VO status
+                    if (data.vo_active) {
+                        document.getElementById('dot-vo').classList.add('active');
+                    }
+                    // BLE status
+                    if (data.ble_available) {
+                        document.getElementById('dot-ble').classList.add('active');
+                    }
+
+                    // Update workflow
+                    updateWorkflowStep(2);
+
+                    // Open stats panel
+                    if (!document.getElementById('panel-stats').classList.contains('open')) {
+                        document.getElementById('panel-stats').classList.add('open');
+                    }
+
+                    // First Wi-Fi scan
+                    scanWifi();
+
+                    const modules = [];
+                    if (data.vo_active) modules.push('VO');
+                    if (data.icp_available) modules.push('ICP');
+                    if (data.ble_available) modules.push('BLE');
+                    const modStr = modules.length > 0 ? ` [${modules.join(', ')}]` : '';
+                    showToast(`Systém inicializován${modStr}`, 'success');
+                }
+            } catch (e) {
+                // Retry on next interval
+            }
+        }, 1000);
+    }
+
+    async function scanWifi() {
+        try {
+            const resp = await fetch('/api/wifi_scan');
+            const data = await resp.json();
+            document.getElementById('dot-wifi').classList.add('active');
+            updateWifiList(data.networks);
+        } catch (e) {
+            console.warn('[WiFi] Scan failed:', e);
+        }
+    }
+
+    function updateWifiList(networks) {
+        const list = document.getElementById('wifi-list');
+        if (!networks || networks.length === 0) {
+            list.innerHTML = '<div class="placeholder-text">Žádné sítě nenalezeny</div>';
+            return;
+        }
+
+        list.innerHTML = networks.slice(0, 10).map(n => {
+            const strength = Math.max(0, Math.min(100, (n.rssi + 100) * 2));
+            return `
+                <div class="wifi-item">
+                    <span class="wifi-ssid">${n.ssid || '(skrytá)'}</span>
+                    <span class="wifi-rssi">${n.rssi} dBm</span>
+                    <div class="wifi-bar">
+                        <div class="wifi-bar-fill" style="width:${strength}%"></div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        document.getElementById('stat-wifi').textContent = networks.length;
+    }
+
+    async function capture() {
+        if (!systemReady) return;
+
+        const btn = document.getElementById('btn-capture');
+        const overlay = document.getElementById('camera-overlay');
+
+        // Prevent double-click
+        if (btn.disabled) return;
+
+        btn.innerHTML = '<span class="spinner dark"></span> Zpracovávám...';
+        btn.disabled = true;
+        overlay.classList.add('scanning');
+
+        try {
+            const resp = await fetch('/api/capture', { method: 'POST' });
+            const data = await resp.json();
+
+            if (data.error) {
+                showToast(data.error, 'error');
+                return;
+            }
+
+            // Depth preview
+            document.getElementById('depth-preview').innerHTML =
+                `<img src="${data.depth_preview}" alt="Depth mapa">`;
+
+            // Stats
+            document.getElementById('stat-captures').textContent = data.id + 1;
+            document.getElementById('stat-time').textContent = data.depth_time + 's';
+            document.getElementById('stat-vo').textContent =
+                data.vo_method === 'visual_odometry' ? 'VO' :
+                data.vo_method === 'first_frame' ? '1st' : 'FB';
+            if (data.ble_devices !== undefined) {
+                document.getElementById('stat-ble').textContent = data.ble_devices;
+            }
+
+            // Store capture data
+            captureDataStore.push(data);
+
+            // Capture log
+            addCaptureLog(data);
+
+            // Wi-Fi update
+            scanWifi();
+
+            // Load complete point cloud
+            const pcResp = await fetch('/api/pointcloud');
+            const pcData = await pcResp.json();
+
+            clearPointCloud();
+            if (pcData.points.length > 0) {
+                addPointsToScene(pcData.points, pcData.colors);
+            }
+
+            document.getElementById('stat-points').textContent =
+                pcData.count > 1000 ? (pcData.count / 1000).toFixed(1) + 'k' : pcData.count;
+
+            // Update workflow to step 3 after first capture
+            if (currentStep < 3) updateWorkflowStep(3);
+
+            const voInfo = data.vo_method === 'visual_odometry'
+                ? `VO (${data.vo_inliers} inl, ${(data.vo_confidence * 100).toFixed(0)}%)`
+                : data.vo_method === 'first_frame' ? 'první snímek' : 'fallback';
+            showToast(`Snímek #${data.id + 1} — ${data.num_points.toLocaleString()} bodů [${voInfo}]`, 'success');
+
+        } catch (e) {
+            console.error('[App] Capture failed:', e);
+            showToast('Chyba při zachycení snímku', 'error');
+        } finally {
+            btn.innerHTML = '&#128247; Zachytit snímek <span class="shortcut-badge">Space</span>';
+            btn.disabled = false;
+            overlay.classList.remove('scanning');
+        }
+    }
+
+    function addCaptureLog(data) {
+        const log = document.getElementById('captures-log');
+        if (data.id === 0) log.innerHTML = '';
+
+        // Open captures panel
+        if (!document.getElementById('panel-captures').classList.contains('open')) {
+            document.getElementById('panel-captures').classList.add('open');
+        }
+
+        const item = document.createElement('div');
+        item.className = 'capture-item';
+        item.setAttribute('data-capture-id', data.id);
+        item.addEventListener('mouseenter', () => highlightCapture(data.id));
+        item.addEventListener('mouseleave', unhighlightCaptures);
+        item.addEventListener('click', () => {
+            // Show this capture's depth preview
+            if (data.depth_preview) {
+                document.getElementById('depth-preview').innerHTML =
+                    `<img src="${data.depth_preview}" alt="Depth mapa">`;
+            }
+        });
+
+        const voLabel = data.vo_method === 'visual_odometry' ? 'VO' :
+                       data.vo_method === 'first_frame' ? '1st' : 'FB';
+        const voColor = data.vo_confidence > 0.5 ? 'var(--accent)' :
+                        data.vo_confidence > 0.2 ? 'var(--warn)' : 'var(--danger)';
+
+        item.innerHTML = `
+            <img class="capture-thumb" src="${data.thumbnail}" alt="Snímek ${data.id + 1}">
+            <div class="capture-info">
+                <div><span class="pts">${data.num_points.toLocaleString()} bodů</span> \u00B7 ${data.depth_time}s</div>
+                <div>
+                    <span style="color:${voColor}; font-weight:600;">${voLabel}</span>
+                    ${data.vo_inliers ? `\u00B7 ${data.vo_inliers} inl` : ''}
+                    \u00B7 <span class="wifi">${data.wifi_networks} AP</span>
+                    ${data.ble_devices ? ` \u00B7 ${data.ble_devices} BLE` : ''}
+                </div>
+            </div>
+            <button class="capture-delete" onclick="event.stopPropagation(); deleteCapture(${data.id})" title="Odebrat snímek">&#10005;</button>
+        `;
+        log.prepend(item);
+    }
+
+    async function deleteCapture(captureId) {
+        const confirmed = await showConfirm('Odebrat snímek', `Opravdu chceš odebrat snímek #${captureId + 1}?`);
+        if (!confirmed) return;
+
+        // Remove from DOM
+        const item = document.querySelector(`.capture-item[data-capture-id="${captureId}"]`);
+        if (item) item.remove();
+
+        showToast(`Snímek #${captureId + 1} odebrán (efekt po resetu)`, 'info');
+    }
+
+    async function resetAll() {
+        const confirmed = await showConfirm('Reset dat', 'Smazat všechna zachycená data? Tuto akci nelze vrátit zpět.');
+        if (!confirmed) return;
+
+        await fetch('/api/reset', { method: 'POST' });
+        clearPointCloud();
+        captureDataStore = [];
+
+        document.getElementById('stat-captures').textContent = '0';
+        document.getElementById('stat-points').textContent = '0';
+        document.getElementById('stat-time').textContent = '0s';
+        document.getElementById('stat-vo').textContent = '\u2014';
+        document.getElementById('stat-ble').textContent = '0';
+        document.getElementById('depth-preview').innerHTML = 'Depth mapa se zobrazí po zachycení';
+        document.getElementById('captures-log').innerHTML =
+            '<div class="placeholder-text">Zatím žádné snímky</div>';
+        document.getElementById('ble-list').innerHTML =
+            '<div class="placeholder-text">BLE sken po zachycení snímku</div>';
+
+        if (systemReady) {
+            updateWorkflowStep(2);
+        }
+
+        showToast('Data vymazána', 'info');
+    }
+
+    function exportPLY() {
+        window.location.href = '/api/export_ply';
+        showToast('Exportuji PLY soubor...', 'success', 2000);
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    //  Keyboard Shortcuts
+    // ═══════════════════════════════════════════════════════════
+
+    window.addEventListener('keydown', (e) => {
+        // Don't trigger shortcuts when typing in inputs
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') {
+            if (e.key === 'Escape') {
+                e.target.blur();
+            }
+            return;
+        }
+
+        if (e.key === 'Shift') {
+            isShift = true;
+            return;
+        }
+
+        // Escape — close any open overlay
+        if (e.key === 'Escape') {
+            if (document.getElementById('shortcuts-help').classList.contains('visible')) {
+                toggleShortcutsHelp();
+            } else if (document.getElementById('settings-panel').classList.contains('open')) {
+                closeSettings();
+            } else if (document.getElementById('modal-overlay').classList.contains('visible')) {
+                resolveModal(false);
+            }
+            return;
+        }
+
+        // ? — shortcuts help
+        if (e.key === '?') {
+            toggleShortcutsHelp();
+            return;
+        }
+
+        // Don't process shortcuts when modal is open
+        if (document.getElementById('modal-overlay').classList.contains('visible')) return;
+        if (document.getElementById('shortcuts-help').classList.contains('visible')) return;
+
+        switch (e.key) {
+            case ' ':
+                e.preventDefault();
+                if (systemReady && !document.getElementById('btn-capture').disabled) capture();
+                break;
+            case 'r':
+            case 'R':
+                if (!e.ctrlKey && !e.metaKey) resetCamera();
+                break;
+            case '+':
+            case '=':
+                togglePointSize(1);
+                break;
+            case '-':
+            case '_':
+                togglePointSize(-1);
+                break;
+            case 'g':
+            case 'G':
+                toggleGrid();
+                break;
+            case 'a':
+            case 'A':
+                if (!e.ctrlKey && !e.metaKey) toggleAxes();
+                break;
+            case 'f':
+            case 'F':
+                if (!e.ctrlKey && !e.metaKey) toggleFullscreen();
+                break;
+        }
+    });
+
+    window.addEventListener('keyup', (e) => {
+        if (e.key === 'Shift') isShift = false;
+    });
+
+    // ═══════════════════════════════════════════════════════════
+    //  Init
+    // ═══════════════════════════════════════════════════════════
+    initThree();
+    updateWorkflowStep(1);
+    </script>
+</body>
+</html>
